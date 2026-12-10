@@ -1,90 +1,65 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { Link } from 'react-router'
+import {
+  createExpense,
+  getExpenses,
+  getHouseholdById,
+  getHouseholds,
+} from '../services/api'
 
-const initialExpenses = [
-  {
-    id: 1,
-    title: 'Groceries',
-    category: 'Food & Groceries',
-    paidBy: 'You',
-    date: '2026-11-23',
-    amount: 1250,
-    icon: '🛒',
-    splitBetween: ['You', 'Rahul', 'Priya'],
-  },
-  {
-    id: 2,
-    title: 'Electricity Bill',
-    category: 'Utilities',
-    paidBy: 'Rahul',
-    date: '2026-11-22',
-    amount: 2400,
-    icon: '⚡',
-    splitBetween: ['You', 'Rahul', 'Priya'],
-  },
-  {
-    id: 3,
-    title: 'Internet Bill',
-    category: 'Utilities',
-    paidBy: 'Priya',
-    date: '2026-11-20',
-    amount: 999,
-    icon: '🌐',
-    splitBetween: ['You', 'Rahul', 'Priya'],
-  },
-  {
-    id: 4,
-    title: 'Dinner',
-    category: 'Food & Groceries',
-    paidBy: 'You',
-    date: '2026-11-19',
-    amount: 850,
-    icon: '🍕',
-    splitBetween: ['You', 'Rahul'],
-  },
-  {
-    id: 5,
-    title: 'Cleaning Supplies',
-    category: 'Household',
-    paidBy: 'Rahul',
-    date: '2026-11-18',
-    amount: 560,
-    icon: '🧹',
-    splitBetween: ['You', 'Rahul', 'Priya'],
-  },
-  {
-    id: 6,
-    title: 'Water Bill',
-    category: 'Utilities',
-    paidBy: 'Priya',
-    date: '2026-11-17',
-    amount: 450,
-    icon: '💧',
-    splitBetween: ['You', 'Rahul', 'Priya'],
-  },
-]
-
-const categories = [
-  'Food & Groceries',
-  'Utilities',
-  'Household',
-  'Transport',
-  'Entertainment',
-  'Other',
-]
-
-const members = ['You', 'Rahul', 'Priya']
-
+// Must match the enum in server/src/models/expense.js
 const categoryIcons = {
-  'Food & Groceries': '🛒',
-  Utilities: '⚡',
-  Household: '🏠',
-  Transport: '🚗',
+  Groceries: '🛒',
+  Rent: '🏠',
+  Electricity: '⚡',
+  Water: '💧',
+  Internet: '🌐',
+  Transportation: '🚗',
   Entertainment: '🎬',
   Other: '💰',
 }
 
+const categories = Object.keys(categoryIcons)
+
+const getCurrentUserId = () => {
+  const stored =
+    localStorage.getItem('user') || sessionStorage.getItem('user')
+
+  return stored ? JSON.parse(stored).id : null
+}
+
+// Today's date in the user's timezone, as YYYY-MM-DD
+const today = () => new Date().toLocaleDateString('en-CA')
+
+const formatMonth = (month) =>
+  new Date(month + '-01T00:00:00').toLocaleDateString('en-IN', {
+    month: 'long',
+    year: 'numeric',
+  })
+
+const toViewExpense = (expense, currentUserId) => ({
+  id: expense._id,
+  title: expense.title,
+  category: expense.category,
+  paidById: expense.paidBy?._id,
+  paidBy:
+    expense.paidBy?._id === currentUserId
+      ? 'You'
+      : expense.paidBy?.name || 'Unknown',
+  date: expense.date.slice(0, 10),
+  amount: expense.amount,
+  icon: categoryIcons[expense.category] || '💰',
+  splitBetween: expense.splitAmong,
+})
+
 function Expenses() {
-  const [expenses, setExpenses] = useState(initialExpenses)
+  const [currentUserId] = useState(getCurrentUserId)
+  const [expenses, setExpenses] = useState([])
+  const [householdId, setHouseholdId] = useState('')
+  const [members, setMembers] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [saving, setSaving] = useState(false)
 
   const [search, setSearch] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('All Categories')
@@ -96,11 +71,49 @@ function Expenses() {
   // Form state
   const [title, setTitle] = useState('')
   const [amount, setAmount] = useState('')
-  const [category, setCategory] = useState('Food & Groceries')
-  const [paidBy, setPaidBy] = useState('You')
-  const [date, setDate] = useState('2026-11-23')
-  const [splitBetween, setSplitBetween] = useState(['You', 'Rahul', 'Priya'])
+  const [category, setCategory] = useState(categories[0])
+  const [paidBy, setPaidBy] = useState('')
+  const [date, setDate] = useState(today)
+  const [splitBetween, setSplitBetween] = useState([])
   const [error, setError] = useState('')
+
+  useEffect(() => {
+    const load = async () => {
+      // Same rule as the Inventory page: use the first household
+      const { households } = await getHouseholds()
+      if (households.length === 0) return
+
+      const id = households[0]._id
+      const [{ household }, data] = await Promise.all([
+        getHouseholdById(id),
+        getExpenses(id),
+      ])
+
+      const list = household.members
+        .filter((member) => member.user)
+        .map((member) => ({
+          id: member.user._id,
+          name:
+            member.user._id === currentUserId ? 'You' : member.user.name,
+        }))
+
+      setHouseholdId(id)
+      setMembers(list)
+      setPaidBy(currentUserId)
+      setSplitBetween(list.map((member) => member.id))
+      setExpenses(
+        data.expenses.map((item) => toViewExpense(item, currentUserId))
+      )
+    }
+
+    load()
+      .catch((err) => setLoadError(err.message))
+      .finally(() => setLoading(false))
+  }, [currentUserId])
+
+  const months = [
+    ...new Set(expenses.map((expense) => expense.date.slice(0, 7))),
+  ]
 
   const filteredExpenses = expenses.filter((expense) => {
     const matchesSearch =
@@ -124,7 +137,7 @@ function Expenses() {
   )
 
   const myExpenses = expenses
-    .filter((expense) => expense.paidBy === 'You')
+    .filter((expense) => expense.paidById === currentUserId)
     .reduce((total, expense) => total + expense.amount, 0)
 
   const transactionCount = expenses.length
@@ -145,14 +158,14 @@ function Expenses() {
   const resetForm = () => {
     setTitle('')
     setAmount('')
-    setCategory('Food & Groceries')
-    setPaidBy('You')
-    setDate('2026-11-23')
-    setSplitBetween(['You', 'Rahul', 'Priya'])
+    setCategory(categories[0])
+    setPaidBy(currentUserId)
+    setDate(today())
+    setSplitBetween(members.map((member) => member.id))
     setError('')
   }
 
-  const handleSaveExpense = () => {
+  const handleSaveExpense = async () => {
     setError('')
 
     if (!title.trim()) {
@@ -175,21 +188,55 @@ function Expenses() {
       return
     }
 
-    const newExpense = {
-      id: Date.now(),
-      title: title.trim(),
-      category,
-      paidBy,
-      date,
-      amount: Number(amount),
-      icon: categoryIcons[category] || '💰',
-      splitBetween,
+    setSaving(true)
+
+    try {
+      const { expense } = await createExpense({
+        householdId,
+        title: title.trim(),
+        amount: Number(amount),
+        category,
+        date,
+        paidBy,
+        splitAmong: splitBetween,
+      })
+
+      setExpenses((previous) =>
+        [toViewExpense(expense, currentUserId), ...previous].sort((x, y) =>
+          y.date.localeCompare(x.date)
+        )
+      )
+
+      resetForm()
+      setShowModal(false)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setSaving(false)
     }
+  }
 
-    setExpenses((previous) => [newExpense, ...previous])
+  if (loading) {
+    return <p className="text-slate-500">Loading expenses...</p>
+  }
 
-    resetForm()
-    setShowModal(false)
+  if (loadError) {
+    return (
+      <div className="bg-red-50 border border-red-200 text-red-600 rounded-xl p-3 text-sm">
+        {loadError}
+      </div>
+    )
+  }
+
+  if (!householdId) {
+    return (
+      <p className="text-slate-600">
+        You are not in a household yet.{' '}
+        <Link to="/household-setup" className="text-indigo-600 font-semibold">
+          Create or join one
+        </Link>
+      </p>
+    )
   }
 
   return (
@@ -317,9 +364,11 @@ function Expenses() {
               className="w-full px-4 py-3 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 bg-white"
             >
               <option value="All Time">All Time</option>
-              <option value="2026-11">November 2026</option>
-              <option value="2026-10">October 2026</option>
-              <option value="2026-09">September 2026</option>
+              {months.map((month) => (
+                <option key={month} value={month}>
+                  {formatMonth(month)}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -520,8 +569,8 @@ function Expenses() {
                   className="w-full px-4 py-3 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 bg-white"
                 >
                   {members.map((member) => (
-                    <option key={member} value={member}>
-                      {member}
+                    <option key={member.id} value={member.id}>
+                      {member.name}
                     </option>
                   ))}
                 </select>
@@ -535,13 +584,13 @@ function Expenses() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {members.map((member) => {
-                    const isSelected = splitBetween.includes(member)
+                    const isSelected = splitBetween.includes(member.id)
 
                     return (
                       <button
-                        key={member}
+                        key={member.id}
                         type="button"
-                        onClick={() => handleMemberToggle(member)}
+                        onClick={() => handleMemberToggle(member.id)}
                         className={`p-3 rounded-xl border text-sm font-medium transition-colors ${
                           isSelected
                             ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
@@ -549,7 +598,7 @@ function Expenses() {
                         }`}
                       >
                         {isSelected ? '✓ ' : ''}
-                        {member}
+                        {member.name}
                       </button>
                     )
                   })}
@@ -604,9 +653,10 @@ function Expenses() {
 
               <button
                 onClick={handleSaveExpense}
+                disabled={saving}
                 className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-3 rounded-xl transition-colors"
               >
-                Save Expense
+                {saving ? 'Saving...' : 'Save Expense'}
               </button>
 
             </div>

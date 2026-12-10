@@ -10,11 +10,13 @@ export const createExpense = async (req, res) => {
       category,
       description,
       householdId,
-      date
+      date,
+      paidBy,
+      splitAmong: splitUserIds
     } = req.body
 
     // Validate required fields
-    if (!title || !amount || !category || !householdId) {
+    if (typeof title !== 'string' || !title.trim() || !amount || !category || !householdId) {
       return res.status(400).json({
         success: false,
         message: 'Please provide all required fields'
@@ -28,6 +30,13 @@ export const createExpense = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: 'Amount must be greater than zero'
+      })
+    }
+
+    if (!mongoose.isValidObjectId(householdId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid household ID'
       })
     }
 
@@ -53,13 +62,47 @@ export const createExpense = async (req, res) => {
       })
     }
 
-    // Get all household members
-    const memberIds = household.members.map(
+    const householdMemberIds = household.members.map(
       member => member.user.toString()
     )
 
+    // Payer defaults to the logged-in user
+    const payerId = paidBy ?? req.userId
+
+    if (!householdMemberIds.includes(payerId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Payer must be a member of this household'
+      })
+    }
+
+    // Split defaults to every household member
+    const requestedIds = splitUserIds ?? householdMemberIds
+
+    if (
+      !Array.isArray(requestedIds) ||
+      requestedIds.length === 0 ||
+      !requestedIds.every(id => householdMemberIds.includes(id))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Split must include only members of this household'
+      })
+    }
+
+    // Remove duplicates so nobody is charged twice
+    const memberIds = [...new Set(requestedIds)]
+
     // Calculate equal shares in paise to avoid rounding errors
     const totalPaise = Math.round(expenseAmount * 100)
+
+    if (totalPaise < 1) {
+      return res.status(400).json({
+        success: false,
+        message: 'Amount must be at least 0.01'
+      })
+    }
+
     const baseShare = Math.floor(totalPaise / memberIds.length)
     const remainder = totalPaise % memberIds.length
 
@@ -75,11 +118,16 @@ export const createExpense = async (req, res) => {
       category,
       description,
       household: householdId,
-      paidBy: req.userId,
+      paidBy: payerId,
       date: date || Date.now(),
       splitType: 'equal',
       splitAmong
     })
+
+    await expense.populate([
+      { path: 'paidBy', select: 'name email' },
+      { path: 'splitAmong.user', select: 'name email' }
+    ])
 
     return res.status(201).json({
       success: true,
@@ -89,6 +137,14 @@ export const createExpense = async (req, res) => {
 
   } catch (error) {
     console.error('Create expense error:', error.message)
+
+    // Bad category or date is the client's mistake, not a server error
+    if (error.name === 'ValidationError') {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid expense data'
+      })
+    }
 
     return res.status(500).json({
       success: false,

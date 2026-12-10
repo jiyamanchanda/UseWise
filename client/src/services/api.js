@@ -105,3 +105,23 @@ export const deleteInventoryItem = (itemId) => {
     method: 'DELETE',
   })
 }
+
+// Get one household with member names
+export const getHouseholdById = (householdId) => {
+  return apiRequest(`/households/${householdId}`)
+}
+
+// Get expenses for a household
+export const getExpenses = (householdId) => {
+  const params = new URLSearchParams({ householdId })
+
+  return apiRequest(`/expenses?${params.toString()}`)
+}
+
+// Add a new expense
+export const createExpense = (expenseData) => {
+  return apiRequest('/expenses', {
+    method: 'POST',
+    body: JSON.stringify(expenseData),
+  })
+}
