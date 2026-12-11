@@ -33,12 +33,11 @@ function Inventory() {
     lowStockAt: '1',
   })
 
-  // Load household and its inventory from the backend
-  const loadInventory = async () => {
-    try {
-      setLoading(true)
-      setPageError('')
+    const [reloadKey, setReloadKey] = useState(0)
 
+  // Load household and its inventory from the backend
+  useEffect(() => {
+    const load = async () => {
       const householdData = await getHouseholds()
 
       if (!householdData.households?.length) {
@@ -49,21 +48,24 @@ function Inventory() {
       }
 
       const currentHouseholdId = householdData.households[0]._id
-      setHouseholdId(currentHouseholdId)
-
       const inventoryData = await getInventoryItems(currentHouseholdId)
+
+      setHouseholdId(currentHouseholdId)
       setItems(inventoryData.inventoryItems || [])
-    } catch (err) {
-      setPageError(err.message || 'Failed to load inventory.')
-    } finally {
-      setLoading(false)
     }
+
+    load()
+      .catch((err) =>
+        setPageError(err.message || 'Failed to load inventory.')
+      )
+      .finally(() => setLoading(false))
+  }, [reloadKey])
+
+  const retryLoad = () => {
+    setLoading(true)
+    setPageError('')
+    setReloadKey((key) => key + 1)
   }
-
-  useEffect(() => {
-    loadInventory()
-  }, [])
-
   // Calculate inventory statistics
   const lowStockItems = items.filter(
     (item) => Number(item.quantity) <= Number(item.lowStockAt)
@@ -278,7 +280,7 @@ function Inventory() {
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-red-50 p-4 text-sm text-red-700">
           <span>{pageError}</span>
           <button
-            onClick={loadInventory}
+            onClick={retryLoad}
             className="font-semibold underline"
           >
             Retry

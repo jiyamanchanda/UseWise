@@ -129,7 +129,7 @@ function Chores() {
     }
 
     const newChore = {
-      id: Date.now(),
+      id: crypto.randomUUID(),
       title: formData.title.trim(),
       description: formData.description.trim(),
       assignedTo: formData.assignedTo,

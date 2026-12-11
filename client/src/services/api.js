@@ -125,3 +125,10 @@ export const createExpense = (expenseData) => {
     body: JSON.stringify(expenseData),
   })
 }
+
+// Get each member's net balance and suggested settlements (amounts in paise)
+export const getBalances = (householdId) => {
+  const params = new URLSearchParams({ householdId })
+
+  return apiRequest(`/balances?${params.toString()}`)
+}
