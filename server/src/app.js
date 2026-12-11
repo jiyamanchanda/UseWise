@@ -3,8 +3,9 @@ import cors from 'cors'
 import { CLIENT_URL } from './config/env.js'
 import authRoutes from './routes/auth.routes.js'
 import householdRoutes from './routes/household.routes.js'
-import expenseRoutes from './routes/expense.routes.js'    
+import expenseRoutes from './routes/expense.routes.js'
 import inventoryRoutes from './routes/inventory.routes.js'
+import balanceRoutes from './routes/balance.routes.js'
 
 const app = express()
 
@@ -22,6 +23,7 @@ app.use('/api/auth', authRoutes)
 app.use('/api/households', householdRoutes)
 app.use('/api/expenses', expenseRoutes)
 app.use('/api/inventory', inventoryRoutes)
+app.use('/api/balances', balanceRoutes)
 
 // Health-check endpoint
 app.get('/api/health', (req, res) => {
