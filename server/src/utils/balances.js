@@ -75,3 +75,24 @@ export const suggestSettlements = (nets) => {
 
   return settlements
 }
+
+// Applies confirmed payments to net positions. A payment moves money from
+// the payer towards the receiver: the payer's net rises (they owe less) and
+// the receiver's net falls (they are owed less). Returns a new Map; the
+// input is not changed. Because every payment adds and subtracts the same
+// amount, the nets still sum to zero.
+//
+// Payments: [{ from, to, amountPaise }] with ids as strings or ObjectIds.
+export const applyPayments = (nets, payments) => {
+  const result = new Map(nets)
+
+  for (const { from, to, amountPaise } of payments) {
+    const fromId = String(from)
+    const toId = String(to)
+
+    result.set(fromId, (result.get(fromId) ?? 0) + amountPaise)
+    result.set(toId, (result.get(toId) ?? 0) - amountPaise)
+  }
+
+  return result
+}

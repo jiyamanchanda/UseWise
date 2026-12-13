@@ -1,11 +1,8 @@
 import mongoose from 'mongoose'
-import Expense from '../models/expense.js'
 import Household from '../models/household.js'
 import User from '../models/user.js'
-import {
-  computeNetBalances,
-  suggestSettlements,
-} from '../utils/balances.js'
+import { suggestSettlements } from '../utils/balances.js'
+import { getHouseholdNets } from '../utils/householdNets.js'
 
 // GET /api/balances?householdId=...
 // Members only. Amounts are integer paise.
@@ -45,11 +42,8 @@ export const getBalances = async (req, res) => {
       })
     }
 
-    const expenses = await Expense.find({ household: householdId })
-      .select('amount paidBy splitAmong')
-      .lean()
-
-    const nets = computeNetBalances(expenses)
+    // Expenses minus confirmed payments
+    const nets = await getHouseholdNets(householdId)
 
     // Current members always appear, even with no expenses yet
     for (const id of memberIds) {

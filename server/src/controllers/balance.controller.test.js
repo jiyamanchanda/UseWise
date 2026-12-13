@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import mongoose from 'mongoose'
 import Expense from '../models/expense.js'
 import Household from '../models/household.js'
+import Settlement from '../models/settlement.js'
 import User from '../models/user.js'
 import { getBalances } from './balance.controller.js'
 
@@ -40,9 +41,10 @@ const chain = (value) => {
   return q
 }
 
-const stub = ({ household, expenses = [], users = [] }) => {
+const stub = ({ household, expenses = [], payments = [], users = [] }) => {
   Household.findById = () => chain(household)
   Expense.find = () => chain(expenses)
+  Settlement.find = () => chain(payments)
   User.find = () => chain(users)
 }
 
@@ -172,6 +174,68 @@ test('computes nets, includes a former member, and suggests payments', async () 
     after.set(s.to._id, after.get(s.to._id) - s.amountPaise)
   }
   assert.ok([...after.values()].every((v) => v === 0))
+})
+
+test('confirmed payments reduce what people owe and are owed', async () => {
+  // Alice paid 90 split between Alice, Bob, Carol: Bob and Carol owe 30 each.
+  // Bob has confirmed paying Alice 30, so only Carol still owes.
+  stub({
+    household: baseHousehold,
+    users,
+    expenses: [
+      {
+        amount: 90,
+        paidBy: alice,
+        splitAmong: [
+          { user: alice, share: 30 },
+          { user: bob, share: 30 },
+          { user: carol, share: 30 },
+        ],
+      },
+    ],
+    payments: [{ from: bob, to: alice, amountPaise: 3000 }],
+  })
+
+  const res = await run({
+    query: { householdId: householdId.toString() },
+    userId: alice.toString(),
+  })
+
+  const net = (name) =>
+    res.body.balances.find((b) => b.user.name === name).netPaise
+
+  assert.equal(net('Alice'), 3000)
+  assert.equal(net('Bob'), 0)
+  assert.equal(net('Carol'), -3000)
+  assert.equal(res.body.settlements.length, 1)
+  assert.equal(res.body.settlements[0].from.name, 'Carol')
+  assert.equal(res.body.settlements[0].amountPaise, 3000)
+})
+
+test('a payment that clears everything leaves no suggestions', async () => {
+  stub({
+    household: baseHousehold,
+    users,
+    expenses: [
+      {
+        amount: 60,
+        paidBy: alice,
+        splitAmong: [
+          { user: alice, share: 30 },
+          { user: bob, share: 30 },
+        ],
+      },
+    ],
+    payments: [{ from: bob, to: alice, amountPaise: 3000 }],
+  })
+
+  const res = await run({
+    query: { householdId: householdId.toString() },
+    userId: bob.toString(),
+  })
+
+  assert.deepEqual(res.body.settlements, [])
+  assert.ok(res.body.balances.every((b) => b.netPaise === 0))
 })
 
 test('database failure gives 500 without leaking details', async () => {

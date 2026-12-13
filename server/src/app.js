@@ -6,6 +6,7 @@ import householdRoutes from './routes/household.routes.js'
 import expenseRoutes from './routes/expense.routes.js'
 import inventoryRoutes from './routes/inventory.routes.js'
 import balanceRoutes from './routes/balance.routes.js'
+import settlementRoutes from './routes/settlement.routes.js'
 
 const app = express()
 
@@ -24,6 +25,7 @@ app.use('/api/households', householdRoutes)
 app.use('/api/expenses', expenseRoutes)
 app.use('/api/inventory', inventoryRoutes)
 app.use('/api/balances', balanceRoutes)
+app.use('/api/settlements', settlementRoutes)
 
 // Health-check endpoint
 app.get('/api/health', (req, res) => {

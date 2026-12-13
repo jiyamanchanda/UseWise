@@ -1,5 +1,6 @@
 
 import mongoose from 'mongoose'
+import realtimePlugin from '../realtime/plugin.js'
 
 const householdSchema = new mongoose.Schema(
   {
@@ -44,6 +45,14 @@ const householdSchema = new mongoose.Schema(
   },
   { timestamps: true }
 )
+
+// Announces member joins, removals and renames, and keeps socket rooms in
+// step with the member list
+householdSchema.plugin(realtimePlugin, {
+  type: 'household',
+  householdOf: (doc) => doc._id,
+  syncRooms: true
+})
 
 const Household = mongoose.models.Household ||
   mongoose.model('Household', householdSchema)

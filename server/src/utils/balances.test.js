@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  applyPayments,
   computeNetBalances,
   suggestSettlements,
   toPaise,
@@ -156,4 +157,53 @@ test('random households: nets sum to zero and settlements clear everyone', () =>
       assert.equal(value, 0, `round ${round}: ${id} not settled`)
     }
   }
+})
+
+// ---- payments ----
+
+test('a payment moves the payer toward zero and the receiver toward zero', () => {
+  const nets = new Map([
+    ['a', 6666],
+    ['b', -3333],
+    ['c', -3333],
+  ])
+
+  const after = applyPayments(nets, [{ from: 'b', to: 'a', amountPaise: 3333 }])
+
+  assert.equal(after.get('a'), 3333)
+  assert.equal(after.get('b'), 0)
+  assert.equal(after.get('c'), -3333)
+  assert.equal(sum(after.values()), 0)
+})
+
+test('applyPayments does not change its input', () => {
+  const nets = new Map([['a', 100], ['b', -100]])
+  applyPayments(nets, [{ from: 'b', to: 'a', amountPaise: 100 }])
+  assert.equal(nets.get('a'), 100)
+  assert.equal(nets.get('b'), -100)
+})
+
+test('payments from or to people not yet in the map still balance', () => {
+  const after = applyPayments(new Map(), [{ from: 'x', to: 'y', amountPaise: 500 }])
+  assert.equal(after.get('x'), 500)
+  assert.equal(after.get('y'), -500)
+  assert.equal(sum(after.values()), 0)
+})
+
+test('ObjectId-like ids work in payments', () => {
+  const id = (s) => ({ toString: () => s })
+  const after = applyPayments(new Map([['a', 100], ['b', -100]]), [
+    { from: id('b'), to: id('a'), amountPaise: 100 },
+  ])
+  assert.equal(after.get('a'), 0)
+  assert.equal(after.get('b'), 0)
+})
+
+test('paying every suggested settlement leaves everyone at zero', () => {
+  const nets = new Map([['a', 7000], ['b', -2500], ['c', -4500]])
+  const payments = suggestSettlements(nets).map((s) => ({
+    from: s.from, to: s.to, amountPaise: s.amountPaise,
+  }))
+  const after = applyPayments(nets, payments)
+  assert.ok([...after.values()].every((v) => v === 0))
 })

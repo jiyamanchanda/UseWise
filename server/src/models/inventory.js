@@ -1,5 +1,6 @@
 
 import mongoose from 'mongoose'
+import realtimePlugin from '../realtime/plugin.js'
 
 const inventorySchema = new mongoose.Schema(
   {
@@ -59,6 +60,8 @@ const inventorySchema = new mongoose.Schema(
   },
   { timestamps: true }
 )
+
+inventorySchema.plugin(realtimePlugin, { type: 'inventory' })
 
 const Inventory = mongoose.models.Inventory ||
   mongoose.model('Inventory', inventorySchema)

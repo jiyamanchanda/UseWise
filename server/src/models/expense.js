@@ -1,4 +1,5 @@
 import mongoose from 'mongoose'
+import realtimePlugin from '../realtime/plugin.js'
 
 const expenseSchema = new mongoose.Schema(
   {
@@ -76,6 +77,9 @@ const expenseSchema = new mongoose.Schema(
   },
   { timestamps: true }
 )
+
+expenseSchema.plugin(realtimePlugin, { type: 'expense' })
+
 const Expense = mongoose.models.Expense ||
   mongoose.model('Expense', expenseSchema)
 

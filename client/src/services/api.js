@@ -132,3 +132,48 @@ export const getBalances = (householdId) => {
 
   return apiRequest(`/balances?${params.toString()}`)
 }
+
+// Edit an expense. Send only the fields that changed: title, amount,
+// category, date, paidBy, splitAmong (list of member IDs).
+export const updateExpense = (expenseId, expenseData) => {
+  return apiRequest(`/expenses/${expenseId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(expenseData),
+  })
+}
+
+// Payments between household members (amounts come back in paise)
+export const getSettlements = (householdId) => {
+  const params = new URLSearchParams({ householdId })
+
+  return apiRequest(`/settlements?${params.toString()}`)
+}
+
+// The payer records a payment; it stays pending until the receiver confirms
+export const createSettlement = (paymentData) => {
+  return apiRequest('/settlements', {
+    method: 'POST',
+    body: JSON.stringify(paymentData),
+  })
+}
+
+// Receiver confirms the money arrived
+export const confirmSettlement = (settlementId) => {
+  return apiRequest(`/settlements/${settlementId}/confirm`, {
+    method: 'PATCH',
+  })
+}
+
+// Receiver says the money did not arrive
+export const rejectSettlement = (settlementId) => {
+  return apiRequest(`/settlements/${settlementId}/reject`, {
+    method: 'PATCH',
+  })
+}
+
+// Payer withdraws a payment that is still pending
+export const cancelSettlement = (settlementId) => {
+  return apiRequest(`/settlements/${settlementId}/cancel`, {
+    method: 'PATCH',
+  })
+}

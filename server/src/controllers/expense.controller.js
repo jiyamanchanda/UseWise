@@ -1,6 +1,7 @@
 import Expense from '../models/expense.js'
 import Household from '../models/household.js'
 import mongoose from 'mongoose'
+import { splitEqually } from '../utils/split.js'
 
 export const createExpense = async (req, res) => {
   try {
@@ -278,10 +279,23 @@ export const getExpenseById = async (req, res) => {
 }
 
 
+// PATCH /api/expenses/:id
+// Only the payer or a household admin may edit. Any of title, amount,
+// category, description, date, paidBy and splitAmong (list of member IDs)
+// can be sent. The equal split is recalculated whenever the amount or the
+// split members change.
 export const updateExpense = async (req, res) => {
   try {
     const { id } = req.params
-    const { title, amount, category, description, date } = req.body
+    const {
+      title,
+      amount,
+      category,
+      description,
+      date,
+      paidBy,
+      splitAmong: splitUserIds
+    } = req.body
 
     if (!mongoose.isValidObjectId(id)) {
       return res.status(400).json({
@@ -308,16 +322,31 @@ export const updateExpense = async (req, res) => {
       })
     }
 
-    const isMember = household.members.some(
-      member => member.user.toString() === req.userId
+    const member = household.members.find(
+      item => item.user.toString() === req.userId
     )
 
-    if (!isMember) {
+    if (!member) {
       return res.status(403).json({
         success: false,
         message: 'You are not authorized to update this expense'
       })
     }
+
+    // Same rule as delete: the payer or an admin
+    const isPayer = expense.paidBy.toString() === req.userId
+    const isAdmin = member.role === 'admin'
+
+    if (!isPayer && !isAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only the payer or household admin can edit this expense'
+      })
+    }
+
+    const householdMemberIds = household.members.map(
+      item => item.user.toString()
+    )
 
     if (title !== undefined) {
       if (typeof title !== 'string' || !title.trim()) {
@@ -345,6 +374,12 @@ export const updateExpense = async (req, res) => {
     }
 
     if (description !== undefined) {
+      if (typeof description !== 'string') {
+        return res.status(400).json({
+          success: false,
+          message: 'Description must be text'
+        })
+      }
       expense.description = description
     }
 
@@ -360,48 +395,93 @@ export const updateExpense = async (req, res) => {
       expense.date = parsedDate
     }
 
-    if (amount !== undefined) {
-      const newAmount = Number(amount)
-
-      if (!Number.isFinite(newAmount) || newAmount <= 0) {
+    if (paidBy !== undefined) {
+      if (
+        typeof paidBy !== 'string' ||
+        !householdMemberIds.includes(paidBy)
+      ) {
         return res.status(400).json({
           success: false,
-          message: 'Amount must be greater than zero'
+          message: 'Payer must be a member of this household'
         })
       }
+      expense.paidBy = paidBy
+    }
 
-      const totalPaise = Math.round(newAmount * 100)
+    const amountChanged = amount !== undefined
+    const splitChanged = splitUserIds !== undefined
 
-      if (expense.splitType === 'equal') {
-        const memberIds = expense.splitAmong.map(
-          item => item.user.toString()
-        )
-
-        if (memberIds.length === 0) {
-          return res.status(400).json({
-            success: false,
-            message: 'No split members found'
-          })
-        }
-
-        const baseShare = Math.floor(totalPaise / memberIds.length)
-        const remainder = totalPaise % memberIds.length
-
-        expense.splitAmong = memberIds.map((userId, index) => ({
-          user: userId,
-          share: (baseShare + (index < remainder ? 1 : 0)) / 100
-        }))
-      } else {
+    if (amountChanged || splitChanged) {
+      if (expense.splitType !== 'equal') {
         return res.status(400).json({
           success: false,
           message: 'Custom split amount updates require recalculating custom shares'
         })
       }
 
+      // New total in paise (or keep the current one)
+      let totalPaise = Math.round(expense.amount * 100)
+
+      if (amountChanged) {
+        const newAmount = Number(amount)
+
+        if (!Number.isFinite(newAmount) || newAmount <= 0) {
+          return res.status(400).json({
+            success: false,
+            message: 'Amount must be greater than zero'
+          })
+        }
+
+        totalPaise = Math.round(newAmount * 100)
+
+        if (totalPaise < 1) {
+          return res.status(400).json({
+            success: false,
+            message: 'Amount must be at least 0.01'
+          })
+        }
+      }
+
+      // New split members (or keep the current ones)
+      let memberIds = expense.splitAmong.map(item => item.user.toString())
+
+      if (splitChanged) {
+        if (
+          !Array.isArray(splitUserIds) ||
+          splitUserIds.length === 0 ||
+          !splitUserIds.every(
+            userId =>
+              typeof userId === 'string' &&
+              householdMemberIds.includes(userId)
+          )
+        ) {
+          return res.status(400).json({
+            success: false,
+            message: 'Split must include only members of this household'
+          })
+        }
+
+        // Remove duplicates so nobody is charged twice
+        memberIds = [...new Set(splitUserIds)]
+      }
+
+      if (memberIds.length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'No split members found'
+        })
+      }
+
+      expense.splitAmong = splitEqually(totalPaise, memberIds)
       expense.amount = totalPaise / 100
     }
 
     await expense.save()
+
+    await expense.populate([
+      { path: 'paidBy', select: 'name email' },
+      { path: 'splitAmong.user', select: 'name email' }
+    ])
 
     return res.status(200).json({
       success: true,
@@ -411,6 +491,13 @@ export const updateExpense = async (req, res) => {
 
   } catch (error) {
     console.error('Update expense error:', error.message)
+
+    if (error.name === 'ValidationError') {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid expense data'
+      })
+    }
 
     return res.status(500).json({
       success: false,

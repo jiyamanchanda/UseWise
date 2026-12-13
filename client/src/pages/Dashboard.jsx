@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import {
   getBalances,
   getExpenses,
   getHouseholds,
   getInventoryItems,
+  getSettlements,
 } from '../services/api'
+import { useHouseholdUpdates } from '../hooks/useHouseholdUpdates'
 
 // Must match the enum in server/src/models/expense.js
 const categoryStyles = {
@@ -75,6 +77,31 @@ const relativeDay = (day, today) => {
 const dayOf = (timestamp) =>
   new Date(timestamp).toLocaleDateString('en-CA')
 
+// Fetches everything the dashboard shows. Returns null if the user has no household.
+const loadDashboardData = async () => {
+  // Same rule as the other pages: use the first household
+  const { households } = await getHouseholds()
+  if (households.length === 0) return null
+
+  const id = households[0]._id
+
+  const [expenseData, balanceData, inventoryData, paymentData] =
+    await Promise.all([
+      getExpenses(id),
+      getBalances(id),
+      getInventoryItems(id),
+      getSettlements(id),
+    ])
+
+  return {
+    householdId: id,
+    expenses: expenseData.expenses,
+    settlements: balanceData.settlements,
+    inventory: inventoryData.inventoryItems || [],
+    payments: paymentData.settlements,
+  }
+}
+
 function Dashboard() {
   const [now] = useState(getNow)
   const [user] = useState(getStoredUser)
@@ -84,34 +111,40 @@ function Dashboard() {
   const [expenses, setExpenses] = useState([])
   const [settlements, setSettlements] = useState([])
   const [inventory, setInventory] = useState([])
-  const [hasHousehold, setHasHousehold] = useState(false)
+  const [payments, setPayments] = useState([])
+  const [householdId, setHouseholdId] = useState('')
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
 
+  // Puts freshly loaded data on the page
+  const applyData = useCallback((data) => {
+    if (!data) return
+
+    setHouseholdId(data.householdId)
+    setExpenses(data.expenses)
+    setSettlements(data.settlements)
+    setInventory(data.inventory)
+    setPayments(data.payments)
+  }, [])
+
   useEffect(() => {
-    const load = async () => {
-      // Same rule as the other pages: use the first household
-      const { households } = await getHouseholds()
-      if (households.length === 0) return
-
-      const id = households[0]._id
-
-      const [expenseData, balanceData, inventoryData] = await Promise.all([
-        getExpenses(id),
-        getBalances(id),
-        getInventoryItems(id),
-      ])
-
-      setHasHousehold(true)
-      setExpenses(expenseData.expenses)
-      setSettlements(balanceData.settlements)
-      setInventory(inventoryData.inventoryItems || [])
-    }
-
-    load()
+    loadDashboardData()
+      .then(applyData)
       .catch((err) => setLoadError(err.message))
       .finally(() => setLoading(false))
-  }, [])
+  }, [applyData])
+
+  // Reload whenever someone in the household changes something. Failures
+  // are ignored so a brief network blip does not wipe the page.
+  useHouseholdUpdates(
+    householdId,
+    ['expense', 'settlement', 'inventory', 'household'],
+    () => {
+      loadDashboardData()
+        .then(applyData)
+        .catch(() => {})
+    }
+  )
 
   if (loading) {
     return <p className="text-slate-500">Loading dashboard...</p>
@@ -125,7 +158,7 @@ function Dashboard() {
     )
   }
 
-  if (!hasHousehold) {
+  if (!householdId) {
     return (
       <p className="text-slate-600">
         You are not in a household yet.{' '}
@@ -162,6 +195,12 @@ function Dashboard() {
 
   const youOwePaise = sumPaise(myPayments)
   const youAreOwedPaise = sumPaise(paymentsToMe)
+
+  // Payments other people say they made to you, waiting for your answer
+  const awaitingMe = payments.filter(
+    (payment) =>
+      payment.status === 'pending' && payment.to._id === currentUserId
+  )
 
   const lowStockItems = inventory.filter(
     (item) => Number(item.quantity) <= Number(item.lowStockAt)
@@ -272,6 +311,26 @@ function Dashboard() {
         </Link>
 
       </div>
+
+      {/* Payments waiting for you to confirm */}
+      {awaitingMe.length > 0 && (
+        <Link
+          to="/balances"
+          className="flex items-center justify-between gap-3 bg-amber-50 border border-amber-200 rounded-2xl p-4 hover:bg-amber-100 transition-colors"
+        >
+          <p className="text-sm font-semibold text-amber-800">
+            💸 {awaitingMe.length === 1
+              ? `${awaitingMe[0].from.name} says they paid you ${formatPaise(
+                  awaitingMe[0].amountPaise
+                )}. Confirm it.`
+              : `${awaitingMe.length} payments are waiting for you to confirm.`}
+          </p>
+
+          <span className="text-sm font-semibold text-amber-700 shrink-0">
+            Review →
+          </span>
+        </Link>
+      )}
 
       {/* Stats cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">

@@ -7,6 +7,7 @@ import {
   updateInventoryQuantity,
   deleteInventoryItem,
 } from '../services/api'
+import { useHouseholdUpdates } from '../hooks/useHouseholdUpdates'
 
 const categories = ['Groceries', 'Household', 'Cleaning', 'Other']
 
@@ -33,7 +34,7 @@ function Inventory() {
     lowStockAt: '1',
   })
 
-    const [reloadKey, setReloadKey] = useState(0)
+  const [reloadKey, setReloadKey] = useState(0)
 
   // Load household and its inventory from the backend
   useEffect(() => {
@@ -66,6 +67,14 @@ function Inventory() {
     setPageError('')
     setReloadKey((key) => key + 1)
   }
+
+  // Someone else added, changed or removed an item: reload the list quietly
+  useHouseholdUpdates(householdId, ['inventory'], () => {
+    getInventoryItems(householdId)
+      .then((data) => setItems(data.inventoryItems || []))
+      .catch(() => {})
+  })
+
   // Calculate inventory statistics
   const lowStockItems = items.filter(
     (item) => Number(item.quantity) <= Number(item.lowStockAt)
