@@ -1,106 +1,154 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router'
+import {
+  createExpense,
+  getExpenses,
+  getHouseholdById,
+  getHouseholds,
+  updateExpense,
+} from '../services/api'
+import { useHouseholdUpdates } from '../hooks/useHouseholdUpdates'
 
-const initialExpenses = [
-  {
-    id: 1,
-    title: 'Groceries',
-    category: 'Food & Groceries',
-    paidBy: 'You',
-    date: '2026-11-23',
-    amount: 1250,
-    icon: '🛒',
-    splitBetween: ['You', 'Rahul', 'Priya'],
-  },
-  {
-    id: 2,
-    title: 'Electricity Bill',
-    category: 'Utilities',
-    paidBy: 'Rahul',
-    date: '2026-11-22',
-    amount: 2400,
-    icon: '⚡',
-    splitBetween: ['You', 'Rahul', 'Priya'],
-  },
-  {
-    id: 3,
-    title: 'Internet Bill',
-    category: 'Utilities',
-    paidBy: 'Priya',
-    date: '2026-11-20',
-    amount: 999,
-    icon: '🌐',
-    splitBetween: ['You', 'Rahul', 'Priya'],
-  },
-  {
-    id: 4,
-    title: 'Dinner',
-    category: 'Food & Groceries',
-    paidBy: 'You',
-    date: '2026-11-19',
-    amount: 850,
-    icon: '🍕',
-    splitBetween: ['You', 'Rahul'],
-  },
-  {
-    id: 5,
-    title: 'Cleaning Supplies',
-    category: 'Household',
-    paidBy: 'Rahul',
-    date: '2026-11-18',
-    amount: 560,
-    icon: '🧹',
-    splitBetween: ['You', 'Rahul', 'Priya'],
-  },
-  {
-    id: 6,
-    title: 'Water Bill',
-    category: 'Utilities',
-    paidBy: 'Priya',
-    date: '2026-11-17',
-    amount: 450,
-    icon: '💧',
-    splitBetween: ['You', 'Rahul', 'Priya'],
-  },
-]
-
-const categories = [
-  'Food & Groceries',
-  'Utilities',
-  'Household',
-  'Transport',
-  'Entertainment',
-  'Other',
-]
-
-const members = ['You', 'Rahul', 'Priya']
-
+// Must match the enum in server/src/models/expense.js
 const categoryIcons = {
-  'Food & Groceries': '🛒',
-  Utilities: '⚡',
-  Household: '🏠',
-  Transport: '🚗',
+  Groceries: '🛒',
+  Rent: '🏠',
+  Electricity: '⚡',
+  Water: '💧',
+  Internet: '🌐',
+  Transportation: '🚗',
   Entertainment: '🎬',
   Other: '💰',
 }
 
+const categories = Object.keys(categoryIcons)
+
+const getCurrentUserId = () => {
+  const stored =
+    localStorage.getItem('user') || sessionStorage.getItem('user')
+
+  return stored ? JSON.parse(stored).id : null
+}
+
+// Today's date in the user's timezone, as YYYY-MM-DD
+const today = () => new Date().toLocaleDateString('en-CA')
+
+const formatMonth = (month) =>
+  new Date(month + '-01T00:00:00').toLocaleDateString('en-IN', {
+    month: 'long',
+    year: 'numeric',
+  })
+
+const toViewExpense = (expense, currentUserId) => ({
+  id: expense._id,
+  title: expense.title,
+  category: expense.category,
+  paidById: expense.paidBy?._id,
+  paidByName: expense.paidBy?.name || 'Unknown',
+  paidBy:
+    expense.paidBy?._id === currentUserId
+      ? 'You'
+      : expense.paidBy?.name || 'Unknown',
+  date: expense.date.slice(0, 10),
+  amount: expense.amount,
+  icon: categoryIcons[expense.category] || '💰',
+  splitBetween: expense.splitAmong,
+  splitIds: expense.splitAmong.map((item) => item.user?._id),
+})
+
+// People in an expense's split who are still in the household
+const shownSplitIds = (expense, members) =>
+  expense.splitIds.filter((id) => members.some((member) => member.id === id))
+
+const sameIds = (a, b) =>
+  a.length === b.length && [...a].sort().join() === [...b].sort().join()
+
+// Fetches the household, its members and its expenses. Returns null if the
+// user has no household.
+const loadExpensesData = async (currentUserId) => {
+  // Same rule as the Inventory page: use the first household
+  const { households } = await getHouseholds()
+  if (households.length === 0) return null
+
+  const id = households[0]._id
+  const [{ household }, data] = await Promise.all([
+    getHouseholdById(id),
+    getExpenses(id),
+  ])
+
+  const members = household.members
+    .filter((member) => member.user)
+    .map((member) => ({
+      id: member.user._id,
+      name: member.user._id === currentUserId ? 'You' : member.user.name,
+      role: member.role,
+    }))
+
+  return {
+    householdId: id,
+    members,
+    isAdmin: members.some(
+      (member) => member.id === currentUserId && member.role === 'admin'
+    ),
+    expenses: data.expenses.map((item) => toViewExpense(item, currentUserId)),
+  }
+}
+
 function Expenses() {
-  const [expenses, setExpenses] = useState(initialExpenses)
+  const [currentUserId] = useState(getCurrentUserId)
+  const [expenses, setExpenses] = useState([])
+  const [householdId, setHouseholdId] = useState('')
+  const [members, setMembers] = useState([])
+  const [isAdmin, setIsAdmin] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [saving, setSaving] = useState(false)
 
   const [search, setSearch] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('All Categories')
   const [monthFilter, setMonthFilter] = useState('All Time')
 
-  // Modal state
+  // Modal state. editing is the expense being edited, or null when adding.
   const [showModal, setShowModal] = useState(false)
+  const [editing, setEditing] = useState(null)
 
   // Form state
   const [title, setTitle] = useState('')
   const [amount, setAmount] = useState('')
-  const [category, setCategory] = useState('Food & Groceries')
-  const [paidBy, setPaidBy] = useState('You')
-  const [date, setDate] = useState('2026-11-23')
-  const [splitBetween, setSplitBetween] = useState(['You', 'Rahul', 'Priya'])
+  const [category, setCategory] = useState(categories[0])
+  const [paidBy, setPaidBy] = useState('')
+  const [date, setDate] = useState(today)
+  const [splitBetween, setSplitBetween] = useState([])
   const [error, setError] = useState('')
+
+  // Puts freshly loaded data on the page
+  const applyData = useCallback((data) => {
+    if (!data) return
+
+    setHouseholdId(data.householdId)
+    setMembers(data.members)
+    setIsAdmin(data.isAdmin)
+    setExpenses(data.expenses)
+  }, [])
+
+  useEffect(() => {
+    loadExpensesData(currentUserId)
+      .then(applyData)
+      .catch((err) => setLoadError(err.message))
+      .finally(() => setLoading(false))
+  }, [applyData, currentUserId])
+
+  // Someone added, edited or deleted an expense, or the members changed.
+  // Failures are ignored here so a brief network blip does not wipe the page.
+  useHouseholdUpdates(householdId, ['expense', 'household'], () => {
+    loadExpensesData(currentUserId)
+      .then(applyData)
+      .catch(() => {})
+  })
+
+  const months = [
+    ...new Set(expenses.map((expense) => expense.date.slice(0, 7))),
+  ]
 
   const filteredExpenses = expenses.filter((expense) => {
     const matchesSearch =
@@ -124,7 +172,7 @@ function Expenses() {
   )
 
   const myExpenses = expenses
-    .filter((expense) => expense.paidBy === 'You')
+    .filter((expense) => expense.paidById === currentUserId)
     .reduce((total, expense) => total + expense.amount, 0)
 
   const transactionCount = expenses.length
@@ -133,6 +181,23 @@ function Expenses() {
     splitBetween.length > 0 && amount
       ? Number(amount) / splitBetween.length
       : 0
+
+  // People who can be picked as payer. If the original payer has since left
+  // the household they stay in the list (marked) so the form still shows it.
+  const payerOptions =
+    editing && !members.some((member) => member.id === editing.paidById)
+      ? [
+          ...members,
+          { id: editing.paidById, name: `${editing.paidByName} (left)` },
+        ]
+      : members
+
+  // People in the original split who have since left the household
+  const leftSplitCount = editing
+    ? editing.splitIds.filter(
+        (id) => !members.some((member) => member.id === id)
+      ).length
+    : 0
 
   const handleMemberToggle = (member) => {
     setSplitBetween((previous) =>
@@ -143,16 +208,42 @@ function Expenses() {
   }
 
   const resetForm = () => {
+    setEditing(null)
     setTitle('')
     setAmount('')
-    setCategory('Food & Groceries')
-    setPaidBy('You')
-    setDate('2026-11-23')
-    setSplitBetween(['You', 'Rahul', 'Priya'])
+    setCategory(categories[0])
+    setPaidBy(currentUserId)
+    setDate(today())
+    setSplitBetween(members.map((member) => member.id))
     setError('')
   }
 
-  const handleSaveExpense = () => {
+  const closeModal = () => {
+    setShowModal(false)
+    resetForm()
+  }
+
+  const openAddModal = () => {
+    resetForm()
+    setShowModal(true)
+  }
+
+  const openEditModal = (expense) => {
+    setEditing(expense)
+    setTitle(expense.title)
+    setAmount(String(expense.amount))
+    setCategory(expense.category)
+    setPaidBy(expense.paidById)
+    setDate(expense.date)
+    // Keep only people who are still in the household
+    setSplitBetween(shownSplitIds(expense, members))
+    setError('')
+    setShowModal(true)
+  }
+
+  const canEdit = (expense) => isAdmin || expense.paidById === currentUserId
+
+  const handleSaveExpense = async () => {
     setError('')
 
     if (!title.trim()) {
@@ -175,21 +266,86 @@ function Expenses() {
       return
     }
 
-    const newExpense = {
-      id: Date.now(),
-      title: title.trim(),
-      category,
-      paidBy,
-      date,
-      amount: Number(amount),
-      icon: categoryIcons[category] || '💰',
-      splitBetween,
+    setSaving(true)
+
+    try {
+      if (editing) {
+        // Send only what changed, so an unchanged payer or split that
+        // includes someone who left is not rejected
+        const changes = {}
+
+        if (title.trim() !== editing.title) changes.title = title.trim()
+        if (Number(amount) !== editing.amount) changes.amount = Number(amount)
+        if (category !== editing.category) changes.category = category
+        if (date !== editing.date) changes.date = date
+        if (paidBy !== editing.paidById) changes.paidBy = paidBy
+        // Compare with the split as shown, which leaves out anyone who has
+        // since left the household. If it is unchanged the split is not
+        // sent, so their share stays as it was.
+        if (!sameIds(splitBetween, shownSplitIds(editing, members))) {
+          changes.splitAmong = splitBetween
+        }
+
+        if (Object.keys(changes).length === 0) {
+          closeModal()
+          return
+        }
+
+        const { expense } = await updateExpense(editing.id, changes)
+        const updated = toViewExpense(expense, currentUserId)
+
+        setExpenses((previous) =>
+          previous
+            .map((item) => (item.id === updated.id ? updated : item))
+            .sort((x, y) => y.date.localeCompare(x.date))
+        )
+      } else {
+        const { expense } = await createExpense({
+          householdId,
+          title: title.trim(),
+          amount: Number(amount),
+          category,
+          date,
+          paidBy,
+          splitAmong: splitBetween,
+        })
+
+        setExpenses((previous) =>
+          [toViewExpense(expense, currentUserId), ...previous].sort((x, y) =>
+            y.date.localeCompare(x.date)
+          )
+        )
+      }
+
+      closeModal()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setSaving(false)
     }
+  }
 
-    setExpenses((previous) => [newExpense, ...previous])
+  if (loading) {
+    return <p className="text-slate-500">Loading expenses...</p>
+  }
 
-    resetForm()
-    setShowModal(false)
+  if (loadError) {
+    return (
+      <div className="bg-red-50 border border-red-200 text-red-600 rounded-xl p-3 text-sm">
+        {loadError}
+      </div>
+    )
+  }
+
+  if (!householdId) {
+    return (
+      <p className="text-slate-600">
+        You are not in a household yet.{' '}
+        <Link to="/household-setup" className="text-indigo-600 font-semibold">
+          Create or join one
+        </Link>
+      </p>
+    )
   }
 
   return (
@@ -209,7 +365,7 @@ function Expenses() {
         </div>
 
         <button
-          onClick={() => setShowModal(true)}
+          onClick={openAddModal}
           className="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-3 rounded-xl font-semibold transition-colors"
         >
           + Add Expense
@@ -317,9 +473,11 @@ function Expenses() {
               className="w-full px-4 py-3 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 bg-white"
             >
               <option value="All Time">All Time</option>
-              <option value="2026-11">November 2026</option>
-              <option value="2026-10">October 2026</option>
-              <option value="2026-09">September 2026</option>
+              {months.map((month) => (
+                <option key={month} value={month}>
+                  {formatMonth(month)}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -390,14 +548,27 @@ function Expenses() {
 
                 </div>
 
-                <div className="text-right shrink-0">
-                  <p className="font-bold text-slate-900">
-                    ₹{expense.amount.toLocaleString('en-IN')}
-                  </p>
+                <div className="flex items-center gap-4 shrink-0">
 
-                  <p className="text-xs text-slate-500 mt-1">
-                    Split {expense.splitBetween?.length || 1} ways
-                  </p>
+                  <div className="text-right">
+                    <p className="font-bold text-slate-900">
+                      ₹{expense.amount.toLocaleString('en-IN')}
+                    </p>
+
+                    <p className="text-xs text-slate-500 mt-1">
+                      Split {expense.splitBetween?.length || 1} ways
+                    </p>
+                  </div>
+
+                  {canEdit(expense) && (
+                    <button
+                      onClick={() => openEditModal(expense)}
+                      className="text-sm font-semibold text-indigo-600 hover:text-indigo-700 px-3 py-2 rounded-lg hover:bg-indigo-50 transition-colors"
+                    >
+                      Edit
+                    </button>
+                  )}
+
                 </div>
 
               </div>
@@ -408,7 +579,7 @@ function Expenses() {
 
       </div>
 
-      {/* Add Expense Modal */}
+      {/* Add / Edit Expense Modal */}
       {showModal && (
         <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
 
@@ -418,19 +589,18 @@ function Expenses() {
             <div className="flex items-center justify-between p-5 border-b border-slate-200">
               <div>
                 <h2 className="text-xl font-bold text-slate-900">
-                  Add Expense
+                  {editing ? 'Edit Expense' : 'Add Expense'}
                 </h2>
 
                 <p className="text-sm text-slate-500 mt-1">
-                  Record a shared household expense.
+                  {editing
+                    ? 'Changes update everyone\'s balances.'
+                    : 'Record a shared household expense.'}
                 </p>
               </div>
 
               <button
-                onClick={() => {
-                  setShowModal(false)
-                  resetForm()
-                }}
+                onClick={closeModal}
                 className="w-9 h-9 rounded-lg hover:bg-slate-100 text-slate-500 text-xl"
               >
                 ×
@@ -519,9 +689,9 @@ function Expenses() {
                   onChange={(e) => setPaidBy(e.target.value)}
                   className="w-full px-4 py-3 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 bg-white"
                 >
-                  {members.map((member) => (
-                    <option key={member} value={member}>
-                      {member}
+                  {payerOptions.map((member) => (
+                    <option key={member.id} value={member.id}>
+                      {member.name}
                     </option>
                   ))}
                 </select>
@@ -535,13 +705,13 @@ function Expenses() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {members.map((member) => {
-                    const isSelected = splitBetween.includes(member)
+                    const isSelected = splitBetween.includes(member.id)
 
                     return (
                       <button
-                        key={member}
+                        key={member.id}
                         type="button"
-                        onClick={() => handleMemberToggle(member)}
+                        onClick={() => handleMemberToggle(member.id)}
                         className={`p-3 rounded-xl border text-sm font-medium transition-colors ${
                           isSelected
                             ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
@@ -549,11 +719,21 @@ function Expenses() {
                         }`}
                       >
                         {isSelected ? '✓ ' : ''}
-                        {member}
+                        {member.name}
                       </button>
                     )
                   })}
                 </div>
+
+                {leftSplitCount > 0 && (
+                  <p className="mt-3 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3">
+                    {leftSplitCount === 1
+                      ? 'Someone in the original split has left the household.'
+                      : `${leftSplitCount} people in the original split have left the household.`}{' '}
+                    Their share stays unless you change who splits this
+                    expense; if you do, they are removed.
+                  </p>
+                )}
 
                 {/* Split preview */}
                 {splitBetween.length > 0 && amount && Number(amount) > 0 && (
@@ -593,10 +773,7 @@ function Expenses() {
             <div className="flex gap-3 p-5 border-t border-slate-200">
 
               <button
-                onClick={() => {
-                  setShowModal(false)
-                  resetForm()
-                }}
+                onClick={closeModal}
                 className="flex-1 border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold py-3 rounded-xl transition-colors"
               >
                 Cancel
@@ -604,9 +781,14 @@ function Expenses() {
 
               <button
                 onClick={handleSaveExpense}
-                className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-3 rounded-xl transition-colors"
+                disabled={saving}
+                className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-3 rounded-xl transition-colors disabled:opacity-60"
               >
-                Save Expense
+                {saving
+                  ? 'Saving...'
+                  : editing
+                  ? 'Save Changes'
+                  : 'Save Expense'}
               </button>
 
             </div>
