@@ -5,7 +5,7 @@ import { emitHouseholdUpdate, publishHouseholdChange } from './emitter.js'
 // need no changes, and nothing can be saved without also being announced.
 //
 // Options:
-//   type        what changed: 'expense', 'settlement', 'inventory', 'household'
+//   type        what changed: 'expense', 'settlement', 'inventory', 'chore', 'household'
 //   householdOf how to find the household id from a document
 //   syncRooms   true for the household model itself, so socket rooms follow
 //               the member list

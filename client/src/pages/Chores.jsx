@@ -1,108 +1,133 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router'
+import {
+  createChore,
+  deleteChore,
+  getChores,
+  getHouseholdById,
+  getHouseholds,
+  updateChore,
+  updateChoreStatus,
+} from '../services/api'
+import { useHouseholdUpdates } from '../hooks/useHouseholdUpdates'
 
-const initialChores = [
-  {
-    id: 1,
-    title: 'Clean kitchen',
-    description: 'Wipe counters and clean the sink',
-    assignedTo: 'Rahul',
-    dueDate: '2026-11-25',
-    priority: 'High',
-    status: 'Pending',
-  },
-  {
-    id: 2,
-    title: 'Take out trash',
-    description: 'Empty kitchen and bathroom bins',
-    assignedTo: 'You',
-    dueDate: '2026-11-24',
-    priority: 'Medium',
-    status: 'Pending',
-  },
-  {
-    id: 3,
-    title: 'Clean bathroom',
-    description: 'Clean toilet, sink and floor',
-    assignedTo: 'Priya',
-    dueDate: '2026-11-26',
-    priority: 'High',
-    status: 'Pending',
-  },
-  {
-    id: 4,
-    title: 'Buy groceries',
-    description: 'Get weekly groceries',
-    assignedTo: 'Aman',
-    dueDate: '2026-11-23',
-    priority: 'Medium',
-    status: 'Completed',
-  },
-  {
-    id: 5,
-    title: 'Vacuum living room',
-    description: 'Vacuum the sofa and floor',
-    assignedTo: 'You',
-    dueDate: '2026-11-27',
-    priority: 'Low',
-    status: 'Pending',
-  },
-  {
-    id: 6,
-    title: 'Wash dishes',
-    description: 'Wash dishes after dinner',
-    assignedTo: 'Rahul',
-    dueDate: '2026-11-23',
-    priority: 'Low',
-    status: 'Completed',
-  },
-]
-
-const members = ['You', 'Rahul', 'Priya', 'Aman']
 const priorities = ['Low', 'Medium', 'High']
 
+const getCurrentUserId = () => {
+  const stored =
+    localStorage.getItem('user') || sessionStorage.getItem('user')
+
+  return stored ? JSON.parse(stored).id : null
+}
+
+// Today's date in the user's timezone, as YYYY-MM-DD
+const today = () => new Date().toLocaleDateString('en-CA')
+
+const emptyForm = (assignedTo) => ({
+  title: '',
+  description: '',
+  assignedTo,
+  dueDate: '',
+  priority: 'Medium',
+})
+
 function Chores() {
-  const [chores, setChores] = useState(initialChores)
+  const [currentUserId] = useState(getCurrentUserId)
+  const [chores, setChores] = useState([])
+  const [householdId, setHouseholdId] = useState('')
+  const [members, setMembers] = useState([])
+  const [isAdmin, setIsAdmin] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [actionError, setActionError] = useState('')
+  const [saving, setSaving] = useState(false)
+
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('All')
   const [memberFilter, setMemberFilter] = useState('All')
   const [showModal, setShowModal] = useState(false)
+  const [editingId, setEditingId] = useState(null)
   const [error, setError] = useState('')
+  const [formData, setFormData] = useState(() => emptyForm(currentUserId))
 
-  const [formData, setFormData] = useState({
-    title: '',
-    description: '',
-    assignedTo: 'You',
-    dueDate: '',
-    priority: 'Medium',
+  useEffect(() => {
+    const load = async () => {
+      // Same rule as the other pages: use the first household
+      const { households } = await getHouseholds()
+      if (households.length === 0) return
+
+      const id = households[0]._id
+      const [{ household }, data] = await Promise.all([
+        getHouseholdById(id),
+        getChores(id),
+      ])
+
+      const list = household.members
+        .filter((member) => member.user)
+        .map((member) => ({
+          id: member.user._id,
+          name: member.user._id === currentUserId ? 'You' : member.user.name,
+        }))
+
+      const me = household.members.find(
+        (member) => member.user?._id === currentUserId
+      )
+
+      setHouseholdId(id)
+      setMembers(list)
+      setIsAdmin(me?.role === 'admin')
+      setChores(data.chores)
+    }
+
+    load()
+      .catch((err) => setLoadError(err.message))
+      .finally(() => setLoading(false))
+  }, [currentUserId])
+
+  // Someone else added, changed or removed a chore (or the member list
+  // changed): reload the list quietly
+  useHouseholdUpdates(householdId, ['chore', 'household'], () => {
+    getChores(householdId)
+      .then((data) => setChores(data.chores))
+      .catch(() => {})
   })
 
-  const pendingChores = chores.filter(
-    (chore) => chore.status === 'Pending'
-  )
+  const todayDate = today()
 
-  const completedChores = chores.filter(
-    (chore) => chore.status === 'Completed'
-  )
+  // Name shown for a person. Someone who left the household is not in the
+  // member list, so fall back to the name sent with the chore.
+  const nameOf = (user) =>
+    user?._id === currentUserId ? 'You' : user?.name || 'Unknown'
 
-  const overdueChores = chores.filter(
-    (chore) =>
-      chore.status === 'Pending' &&
-      chore.dueDate < new Date().toISOString().split('T')[0]
-  )
+  const isDone = (chore) => chore.status === 'completed'
+  const dayOf = (chore) => chore.dueDate.slice(0, 10)
+
+  const isOverdue = (chore) => !isDone(chore) && dayOf(chore) < todayDate
+
+  const canToggle = (chore) =>
+    isAdmin || chore.assignedTo?._id === currentUserId
+
+  const canEdit = (chore) =>
+    isAdmin || chore.createdBy?._id === currentUserId
+
+  const pendingChores = chores.filter((chore) => !isDone(chore))
+  const completedChores = chores.filter(isDone)
+  const overdueChores = chores.filter(isOverdue)
 
   const filteredChores = useMemo(() => {
+    const query = search.toLowerCase()
+
     return chores.filter((chore) => {
       const matchesSearch =
-        chore.title.toLowerCase().includes(search.toLowerCase()) ||
-        chore.description.toLowerCase().includes(search.toLowerCase())
+        chore.title.toLowerCase().includes(query) ||
+        (chore.description || '').toLowerCase().includes(query)
 
       const matchesStatus =
         statusFilter === 'All' ||
-        chore.status === statusFilter
+        (statusFilter === 'Completed') === (chore.status === 'completed')
 
       const matchesMember =
-        memberFilter === 'All' ||
-        chore.assignedTo === memberFilter
+        memberFilter === 'All' || chore.assignedTo?._id === memberFilter
 
       return matchesSearch && matchesStatus && matchesMember
     })
@@ -115,7 +140,39 @@ function Chores() {
     })
   }
 
-  const handleAddChore = (e) => {
+  const replaceChore = (chore) =>
+    setChores((previous) =>
+      previous.map((item) => (item._id === chore._id ? chore : item))
+    )
+
+  const openAddModal = () => {
+    setEditingId(null)
+    setFormData(emptyForm(currentUserId))
+    setError('')
+    setShowModal(true)
+  }
+
+  const openEditModal = (chore) => {
+    setEditingId(chore._id)
+    setFormData({
+      title: chore.title,
+      description: chore.description || '',
+      assignedTo: chore.assignedTo?._id || currentUserId,
+      dueDate: dayOf(chore),
+      priority: chore.priority,
+    })
+    setError('')
+    setShowModal(true)
+  }
+
+  const closeModal = () => {
+    setShowModal(false)
+    setEditingId(null)
+    setError('')
+    setFormData(emptyForm(currentUserId))
+  }
+
+  const handleSaveChore = async (e) => {
     e.preventDefault()
 
     if (!formData.title.trim()) {
@@ -128,54 +185,61 @@ function Chores() {
       return
     }
 
-    const newChore = {
-      id: crypto.randomUUID(),
+    const payload = {
       title: formData.title.trim(),
       description: formData.description.trim(),
       assignedTo: formData.assignedTo,
       dueDate: formData.dueDate,
       priority: formData.priority,
-      status: 'Pending',
     }
 
-    setChores((prevChores) => [newChore, ...prevChores])
-
-    closeModal()
-  }
-
-  const toggleStatus = (id) => {
-    setChores((prevChores) =>
-      prevChores.map((chore) =>
-        chore.id === id
-          ? {
-              ...chore,
-              status:
-                chore.status === 'Pending'
-                  ? 'Completed'
-                  : 'Pending',
-            }
-          : chore
-      )
-    )
-  }
-
-  const deleteChore = (id) => {
-    setChores((prevChores) =>
-      prevChores.filter((chore) => chore.id !== id)
-    )
-  }
-
-  const closeModal = () => {
-    setShowModal(false)
+    setSaving(true)
     setError('')
 
-    setFormData({
-      title: '',
-      description: '',
-      assignedTo: 'You',
-      dueDate: '',
-      priority: 'Medium',
-    })
+    try {
+      if (editingId) {
+        const { chore } = await updateChore(editingId, payload)
+        replaceChore(chore)
+      } else {
+        const { chore } = await createChore({ householdId, ...payload })
+        setChores((previous) => [chore, ...previous])
+      }
+
+      closeModal()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const toggleStatus = async (chore) => {
+    setActionError('')
+
+    try {
+      const { chore: updated } = await updateChoreStatus(
+        chore._id,
+        isDone(chore) ? 'pending' : 'completed'
+      )
+      replaceChore(updated)
+    } catch (err) {
+      setActionError(err.message)
+    }
+  }
+
+  const handleDelete = async (chore) => {
+    if (!window.confirm(`Delete "${chore.title}"?`)) return
+
+    setActionError('')
+
+    try {
+      await deleteChore(chore._id)
+      setChores((previous) =>
+        previous.filter((item) => item._id !== chore._id)
+      )
+    } catch (err) {
+      setActionError(err.message)
+    }
   }
 
   const getPriorityStyle = (priority) => {
@@ -189,29 +253,41 @@ function Chores() {
     }
   }
 
-  const getStatusStyle = (status) => {
-    return status === 'Completed'
+  const getStatusStyle = (chore) =>
+    isDone(chore)
       ? 'bg-green-100 text-green-700'
       : 'bg-orange-100 text-orange-700'
-  }
 
   const formatDate = (date) => {
     if (!date) return ''
 
-    return new Date(`${date}T00:00:00`).toLocaleDateString(
-      'en-IN',
-      {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-      }
+    return new Date(`${date}T00:00:00`).toLocaleDateString('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    })
+  }
+
+  if (loading) {
+    return <p className="text-slate-500">Loading chores...</p>
+  }
+
+  if (loadError) {
+    return (
+      <div className="bg-red-50 border border-red-200 text-red-600 rounded-xl p-3 text-sm">
+        {loadError}
+      </div>
     )
   }
 
-  const isOverdue = (chore) => {
+  if (!householdId) {
     return (
-      chore.status === 'Pending' &&
-      chore.dueDate < new Date().toISOString().split('T')[0]
+      <p className="text-slate-600">
+        You are not in a household yet.{' '}
+        <Link to="/household-setup" className="text-indigo-600 font-semibold">
+          Create or join one
+        </Link>
+      </p>
     )
   }
 
@@ -230,12 +306,18 @@ function Chores() {
         </div>
 
         <button
-          onClick={() => setShowModal(true)}
+          onClick={openAddModal}
           className="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-3 rounded-xl font-medium transition"
         >
           + Add Chore
         </button>
       </div>
+
+      {actionError && (
+        <div className="bg-red-50 border border-red-200 text-red-600 rounded-xl p-3 text-sm">
+          {actionError}
+        </div>
+      )}
 
       {/* Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -360,8 +442,8 @@ function Chores() {
             <option value="All">All Members</option>
 
             {members.map((member) => (
-              <option key={member} value={member}>
-                {member}
+              <option key={member.id} value={member.id}>
+                {member.name}
               </option>
             ))}
           </select>
@@ -396,19 +478,27 @@ function Chores() {
           ) : (
             filteredChores.map((chore) => (
               <div
-                key={chore.id}
+                key={chore._id}
                 className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-4 hover:bg-slate-50 transition"
               >
                 {/* Completion Button */}
                 <button
-                  onClick={() => toggleStatus(chore.id)}
-                  className={`w-7 h-7 rounded-full border-2 flex items-center justify-center shrink-0 transition ${
-                    chore.status === 'Completed'
+                  onClick={() => toggleStatus(chore)}
+                  disabled={!canToggle(chore)}
+                  title={
+                    canToggle(chore)
+                      ? isDone(chore)
+                        ? 'Mark as pending'
+                        : 'Mark as done'
+                      : 'Only the assignee or an admin can change this'
+                  }
+                  className={`w-7 h-7 rounded-full border-2 flex items-center justify-center shrink-0 transition disabled:opacity-50 disabled:cursor-not-allowed ${
+                    isDone(chore)
                       ? 'bg-green-500 border-green-500 text-white'
                       : 'border-slate-300 hover:border-indigo-500'
                   }`}
                 >
-                  {chore.status === 'Completed' && '✓'}
+                  {isDone(chore) && '✓'}
                 </button>
 
                 {/* Chore Info */}
@@ -416,7 +506,7 @@ function Chores() {
                   <div className="flex flex-wrap items-center gap-2">
                     <h3
                       className={`font-semibold ${
-                        chore.status === 'Completed'
+                        isDone(chore)
                           ? 'text-slate-400 line-through'
                           : 'text-slate-800'
                       }`}
@@ -434,10 +524,10 @@ function Chores() {
 
                     <span
                       className={`px-2 py-1 rounded-full text-xs font-medium ${getStatusStyle(
-                        chore.status
+                        chore
                       )}`}
                     >
-                      {chore.status}
+                      {isDone(chore) ? 'Completed' : 'Pending'}
                     </span>
 
                     {isOverdue(chore) && (
@@ -454,20 +544,32 @@ function Chores() {
                   )}
 
                   <div className="flex flex-wrap gap-3 text-sm text-slate-500 mt-2">
-                    <span>👤 {chore.assignedTo}</span>
+                    <span>👤 {nameOf(chore.assignedTo)}</span>
 
-                    <span>📅 {formatDate(chore.dueDate)}</span>
+                    <span>📅 {formatDate(dayOf(chore))}</span>
                   </div>
                 </div>
 
-                {/* Delete */}
-                <button
-                  onClick={() => deleteChore(chore.id)}
-                  title="Delete chore"
-                  className="self-end sm:self-auto text-slate-400 hover:text-red-500 p-2 transition"
-                >
-                  🗑️
-                </button>
+                {/* Edit and delete (creator or admin) */}
+                {canEdit(chore) && (
+                  <div className="self-end sm:self-auto flex items-center">
+                    <button
+                      onClick={() => openEditModal(chore)}
+                      title="Edit chore"
+                      className="text-slate-400 hover:text-indigo-600 p-2 transition"
+                    >
+                      ✏️
+                    </button>
+
+                    <button
+                      onClick={() => handleDelete(chore)}
+                      title="Delete chore"
+                      className="text-slate-400 hover:text-red-500 p-2 transition"
+                    >
+                      🗑️
+                    </button>
+                  </div>
+                )}
               </div>
             ))
           )}
@@ -481,7 +583,7 @@ function Chores() {
             <div className="flex items-center justify-between mb-6">
               <div>
                 <h2 className="text-xl font-bold text-slate-800">
-                  Add New Chore
+                  {editingId ? 'Edit Chore' : 'Add New Chore'}
                 </h2>
 
                 <p className="text-sm text-slate-500 mt-1">
@@ -497,7 +599,7 @@ function Chores() {
               </button>
             </div>
 
-            <form onSubmit={handleAddChore} className="space-y-4">
+            <form onSubmit={handleSaveChore} className="space-y-4">
               {/* Title */}
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-2">
@@ -543,8 +645,8 @@ function Chores() {
                   className="w-full border border-slate-200 rounded-xl px-4 py-3 bg-white outline-none focus:ring-2 focus:ring-indigo-500"
                 >
                   {members.map((member) => (
-                    <option key={member} value={member}>
-                      {member}
+                    <option key={member.id} value={member.id}>
+                      {member.name}
                     </option>
                   ))}
                 </select>
@@ -601,9 +703,10 @@ function Chores() {
 
                 <button
                   type="submit"
-                  className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl py-3 font-medium transition"
+                  disabled={saving}
+                  className="flex-1 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white rounded-xl py-3 font-medium transition"
                 >
-                  Add Chore
+                  {saving ? 'Saving...' : editingId ? 'Save Changes' : 'Add Chore'}
                 </button>
               </div>
             </form>
