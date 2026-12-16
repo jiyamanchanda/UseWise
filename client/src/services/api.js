@@ -177,3 +177,41 @@ export const cancelSettlement = (settlementId) => {
     method: 'PATCH',
   })
 }
+
+// Get chores for a household (optional filters: status, assignedTo)
+export const getChores = (householdId, filters = {}) => {
+  const params = new URLSearchParams({ householdId, ...filters })
+
+  return apiRequest(`/chores?${params.toString()}`)
+}
+
+// Add a new chore
+export const createChore = (choreData) => {
+  return apiRequest('/chores', {
+    method: 'POST',
+    body: JSON.stringify(choreData),
+  })
+}
+
+// Edit a chore's details (creator or admin)
+export const updateChore = (choreId, choreData) => {
+  return apiRequest(`/chores/${choreId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(choreData),
+  })
+}
+
+// Mark a chore 'pending' or 'completed' (assignee or admin)
+export const updateChoreStatus = (choreId, status) => {
+  return apiRequest(`/chores/${choreId}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status }),
+  })
+}
+
+// Delete a chore (creator or admin)
+export const deleteChore = (choreId) => {
+  return apiRequest(`/chores/${choreId}`, {
+    method: 'DELETE',
+  })
+}
